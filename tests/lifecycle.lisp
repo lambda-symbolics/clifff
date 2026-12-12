@@ -23,7 +23,7 @@
         (dolist (arguments (list circular (list circular) '("x" . "tail")))
           (test-assert
            (handler-case
-               (clifff:worker-request worker :library-path    (asdf:system-source-file :clifff)
+               (clifff:worker-request worker  :library-path    (asdf:system-source-file :clifff)
                                               :base-path       root
                                               :cache-directory root
                                               :log-pathname    (merge-pathnames "unused.log" root)
@@ -138,20 +138,27 @@
 
 (defun tests--worker-shutdown ()
   "Reap graceful shutdowns and abort failed transports without a cleanup deadline."
-  (dolist (mode '(:graceful :broken :abort))
-    (let* ((worker (clifff:make-worker :command '("unused")))
-           (input  (make-string-output-stream))
-           (events nil))
+  (dolist (mode '(:graceful :broken :abort :cancel))
+    (let* ((root         (uiop:temporary-directory))
+           (log          (merge-pathnames "unused.log" root))
+           (worker       (clifff:make-worker :command '("unused") :log-pathname log))
+           (input        (make-string-output-stream))
+           (cancellation (make-condition 'serious-condition))
+           (events       nil))
       (setf (clifff:worker-process worker) :fixture
-            (clifff::worker--input worker) input)
+            (clifff::worker--input worker) input
+            (clifff::worker--output worker) (make-string-input-stream ""))
       (tests--call-with-functions
        (list (cons 'uiop:process-alive-p (lambda (process) (declare (ignore process)) t))
              (cons 'clifff::worker--write-form
                    (lambda (stream form)
-                     (declare (ignore form))
-                     (push :shutdown events)
+                     (push (first form) events)
                      (when (eq mode :broken)
                        (error 'stream-error :stream stream))))
+             (cons 'clifff::worker--read-form
+                   (lambda (stream)
+                     (declare (ignore stream))
+                     (error cancellation)))
              (cons 'uiop:terminate-process
                    (lambda (process &key urgent)
                      (declare (ignore process))
@@ -163,18 +170,33 @@
                      (push :reap events)
                      0)))
        (lambda ()
-         (if (eq mode :abort)
-             (clifff::worker--recover-unlocked worker)
-             (clifff:worker-close worker))
+         (case mode
+           (:cancel
+            (test-assert
+             (eq cancellation
+                 (handler-case
+                     (clifff:worker-file-count worker "*"
+                                               :library-path    (asdf:system-source-file :clifff)
+                                               :base-path       root
+                                               :cache-directory root
+                                               :log-pathname    log)
+                   (serious-condition (condition) condition)))
+             "abandoning a reply propagates the caller's exit"))
+           (:abort
+            (clifff::worker--recover-unlocked worker))
+           (t
+            (clifff:worker-close worker)))
          (test-assert
           (equal (reverse events)
                  (ecase mode
                    (:graceful
-                    '(:shutdown :reap))
+                    '(:clifff-shutdown :reap))
                    (:broken
-                    '(:shutdown :terminate :reap))
+                    '(:clifff-shutdown :terminate :reap))
                    (:abort
-                    '(:terminate :reap))))
+                    '(:terminate :reap))
+                   (:cancel
+                    '(:clifff-request :terminate :reap))))
           "graceful shutdown waits for exit and failed transports are terminated before reaping")
          (test-assert (null (clifff:worker-process worker)) "shutdown detaches the reaped process"))))))
 

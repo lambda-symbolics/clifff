@@ -130,7 +130,7 @@ The parent restarts the helper and retries once after this condition."))
   "Close inherited streams and forget WORKER without signaling its process."
   (dolist (stream (list (worker--input worker) (worker--output worker)))
     (when (and stream (open-stream-p stream))
-      (handler-case (close stream)
+      (handler-case (close stream :abort t)
         (stream-error ()
           nil))))
   (setf (worker-process worker) nil
@@ -186,33 +186,34 @@ The parent restarts the helper and retries once after this condition."))
                             :if-does-not-exist :create)
       (finish-output stream))
     (worker--close-unlocked worker :abort-p t)
-    (let ((process
-            (uiop:launch-program
-             (worker--command worker)
-             :input                  :stream
-             :output                 :stream
-             :error-output           log-pathname
-             :if-error-output-exists :append
-             :wait                   nil)))
-      (setf (worker-process worker) process
-            (worker--input worker) (uiop:process-info-input process)
-            (worker--output worker) (uiop:process-info-output process)
-            (worker--next-request-id worker) 1)
-      (handler-case
-          (let ((handshake (worker--read-form (worker--output worker))))
-            (unless (equal handshake
-                           (list :clifff-worker
-                                 :version *worker-protocol-version*))
-              (error 'worker-protocol-error
-                     :message "Invalid clifff helper handshake"
-                     :form    handshake)))
-        (error (cause)
-          (worker--close-unlocked worker :abort-p t)
-          (clifff--fail
-           ':worker
-           (format nil "Could not start the clifff helper: ~A" cause)
-           :pathname (first (worker--command worker))
-           :cause    cause)))))
+    ;; Publish the child before an interrupt can leave it out of reach of cleanup.
+    (#+sbcl sb-sys:without-interrupts #-sbcl progn
+      (let ((process
+              (uiop:launch-program
+               (worker--command worker)
+               :input                  :stream
+               :output                 :stream
+               :error-output           log-pathname
+               :if-error-output-exists :append
+               :wait                   nil)))
+        (setf (worker-process worker) process
+              (worker--input worker) (uiop:process-info-input process)
+              (worker--output worker) (uiop:process-info-output process)
+              (worker--next-request-id worker) 1)))
+    (handler-case
+        (let ((handshake (worker--read-form (worker--output worker))))
+          (unless (equal handshake
+                         (list :clifff-worker
+                               :version *worker-protocol-version*))
+            (error 'worker-protocol-error
+                   :message "Invalid clifff helper handshake"
+                   :form    handshake)))
+      (error (cause)
+        (clifff--fail
+         ':worker
+         (format nil "Could not start the clifff helper: ~A" cause)
+         :pathname (first (worker--command worker))
+         :cause    cause))))
   worker)
 
 (defun worker--ensure-unlocked (worker)
@@ -289,6 +290,28 @@ deleting the lockfile first would strand it until system restart."
           (uiop:delete-directory-tree child :validate t)))))
   nil)
 
+(defun worker--attempt (worker &rest arguments)
+  "Exchange one request under WORKER's lock. Return the content, remote error
+and local failure as separate values. Abort incomplete exchanges before another
+caller can reuse the streams or send shutdown."
+  (let ((complete-p nil)
+        (failure    nil))
+    (#+sbcl sb-sys:without-interrupts #-sbcl progn
+      (unwind-protect
+           (handler-case
+               (multiple-value-prog1
+                   (#+sbcl sb-sys:with-local-interrupts #-sbcl progn
+                     (apply #'worker--exchange worker arguments))
+                 (setf complete-p t))
+             (error (cause)
+               (setf failure cause)
+               (values nil nil cause)))
+        (unless complete-p
+          ;; A failed reset must prevent a retry, but must not replace a cancellation.
+          (handler-case (worker--recover-unlocked worker)
+            (error (cause)
+              (when failure (error cause)))))))))
+
 (defun worker-request
     (worker &key library-path base-path cache-directory log-pathname
       operation arguments)
@@ -326,32 +349,27 @@ deleting the lockfile first would strand it until system restart."
         (worker--close-unlocked worker))
       (setf (worker--log-pathname worker) log-pathname)
       (loop for attempt from 1 to 2
-            do (handler-case
-                   (multiple-value-bind (content remote-error)
-                       (worker--exchange worker
-                                         :library-path    library-path
-                                         :base-path       base-path
-                                         :cache-directory cache-directory
-                                         :operation       operation
-                                         :arguments       arguments)
-                     (when remote-error
-                       (clifff--fail operation remote-error
-                                     :pathname base-path
-                                     :cause    ':remote))
-                     (return content))
-                 (clifff-error (condition)
-                   (error condition))
-                 (error (cause)
-                    (worker--recover-unlocked worker)
-                    (unless (= attempt 1)
-                       (clifff--fail
-                        operation
-                        (format nil
-                                "The isolated fff helper failed twice: ~A Diagnostic log: ~A"
-                                cause
-                                (worker--log-pathname worker))
-                        :pathname base-path
-                        :cause    cause))))))))
+            do (multiple-value-bind (content remote-error failure)
+                   (worker--attempt worker
+                                    :library-path    library-path
+                                    :base-path       base-path
+                                    :cache-directory cache-directory
+                                    :operation       operation
+                                    :arguments       arguments)
+                 (cond
+                   (remote-error
+                    (clifff--fail operation remote-error :pathname base-path :cause ':remote))
+                   ((null failure)
+                    (return content))
+                   ((typep failure 'clifff-error)
+                    (error failure))
+                   ((= attempt 2)
+                    (clifff--fail
+                     operation
+                     (format nil "The isolated fff helper failed twice: ~A Diagnostic log: ~A"
+                             failure (worker--log-pathname worker))
+                     :pathname base-path
+                     :cause    failure))))))))
 
 (defun worker-file-count
     (worker glob &key library-path base-path cache-directory log-pathname)
