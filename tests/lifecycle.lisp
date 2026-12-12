@@ -42,6 +42,9 @@
     (dolist (call (list (lambda () (engine-search-files engine nul))
                         (lambda () (engine-search-files engine nul :glob-p t))
                         (lambda () (engine-search-content engine nul))
+                        (lambda () (engine-search-content engine "x" :mode :wrong))
+                        (lambda () (clifff:engine-search-structured-content
+                                    engine "x" :mode :wrong :constraints "missing.lisp"))
                         (lambda () (engine-search-multi-content engine (list nul)))
                         (lambda () (engine-search-multi-content engine '("x") :constraints nul))
                         (lambda () (clifff:engine-search-structured-content
@@ -53,7 +56,7 @@
       (test-assert (handler-case (progn (funcall call) nil)
                      (clifff-error (condition)
                        (eq (clifff:clifff-error-operation condition) :arguments)))
-                   "embedded NUL is rejected before a missing library can be loaded"))))
+                   "invalid search input is rejected before a missing library can be loaded"))))
 
 (defun tests--provisional-handle ()
   "Publish completed scans and reclaim failed provisional handles."

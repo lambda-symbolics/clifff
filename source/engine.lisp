@@ -388,13 +388,15 @@ empty collections, embedded NUL, and either line-ending character."
 
 (defun engine--grep-mode (mode)
   "Return fff's numeric content-search mode for keyword MODE."
-  (ecase mode
+  (case mode
     (:plain
      0)
     (:regex
      1)
     (:fuzzy
-     2)))
+     2)
+    (otherwise
+     (clifff--fail ':arguments "MODE must be :PLAIN, :REGEX, or :FUZZY."))))
 
 (defun engine-search-content
     (engine query
@@ -407,6 +409,7 @@ The page's :NEXT-FILE-OFFSET resumes at the first unsearched file. A file with
 more than MAXIMUM-MATCHES-PER-FILE matches keeps the first ones and is listed
 in the page's :TRUNCATED-PATHS."
   (clifff--validate-c-string query "QUERY")
+  (setf mode (engine--grep-mode mode))
   (engine--bounded-unsigned file-offset "FILE-OFFSET" #xffffffff)
   (engine--bounded-unsigned maximum-results "MAXIMUM-RESULTS" #xffffffff
                             :minimum 1)
@@ -423,12 +426,7 @@ in the page's :TRUNCATED-PATHS."
         (let* ((result
                  (fff--live-grep handle
                                  query-pointer
-                                 (handler-case
-                                     (engine--grep-mode mode)
-                                   (type-error ()
-                                     (clifff--fail
-                                      ':arguments
-                                      "MODE must be :PLAIN, :REGEX, or :FUZZY.")))
+                                 mode
                                  maximum-file-size
                                  (engine--probe-limit maximum-matches-per-file)
                                  1

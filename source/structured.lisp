@@ -96,6 +96,7 @@
   "Search QUERY with separate CONSTRAINTS. Return the result and optional note."
   (clifff--validate-c-string query "QUERY")
   (clifff--validate-c-string constraints "CONSTRAINTS")
+  (engine--grep-mode (getf options :mode ':plain))
   (multiple-value-bind (filters note) (structured--constraints engine constraints)
     (remf options :constraints)
     (values (apply #'engine-search-content engine
