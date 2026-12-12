@@ -18,6 +18,20 @@
          (nul      (string #\Null))
          (circular (list "literal")))
     (setf (rest circular) circular)
+    (let ((worker (clifff:make-worker :command '("unused"))))
+      (dolist (operation '(:multi-content :structured-multi-content))
+        (dolist (arguments (list circular (list circular) '("x" . "tail")))
+          (test-assert
+           (handler-case
+               (clifff:worker-request worker :library-path    (asdf:system-source-file :clifff)
+                                              :base-path       root
+                                              :cache-directory root
+                                              :log-pathname    (merge-pathnames "unused.log" root)
+                                              :operation       operation
+                                              :arguments       arguments)
+             (clifff-error (condition)
+               (eq (clifff:clifff-error-operation condition) :arguments)))
+           "invalid lists are rejected before worker startup"))))
     (dolist (patterns (list nil #() '("valid" . "tail") circular '("") '(42)
                             (list (format nil "two~%lines")) (list (string #\Return))
                             (list nul)))
