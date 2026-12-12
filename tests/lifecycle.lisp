@@ -175,6 +175,30 @@
           "graceful shutdown waits for exit and failed transports are terminated before reaping")
          (test-assert (null (clifff:worker-process worker)) "shutdown detaches the reaped process"))))))
 
+(defun tests--grep-overflow ()
+  "Exercise interleaved paths and repeated overflows without native calls."
+  (let ((copies nil))
+    (tests--call-with-functions
+     (list (cons 'clifff::fff--grep-result-count #'length)
+           (cons 'clifff::fff--grep-result-match #'aref)
+           (cons 'clifff::fff--grep-match-relative-path #'identity)
+           (cons 'clifff::clifff--foreign-string #'identity)
+           (cons 'clifff::engine--grep-match
+                 (lambda (match path)
+                   (push match copies)
+                   (list :path path)))
+           (cons 'clifff::fff--grep-result-total-files-searched (constantly 3))
+           (cons 'clifff::fff--grep-result-filtered-file-count (constantly 3))
+           (cons 'clifff::fff--grep-result-total-files (constantly 3))
+           (cons 'clifff::fff--grep-result-next-file-offset (constantly 0))
+           (cons 'clifff::fff--grep-result-regex-fallback-error (constantly nil)))
+     (lambda ()
+       (let ((page (clifff::engine--grep-result #("a" "b" "b" "c" "a" "b") 1)))
+         (test-assert (equal (getf page :truncated-paths) '("b" "a"))
+                      "list each truncated file once in first-overflow order")
+         (test-assert (equal (reverse copies) '("a" "b" "c"))
+                      "copy only retained matches"))))))
+
 (defun tests--ownership-framing ()
   "Distinguish helper death before and after a validated ownership acknowledgement."
   (let* ((form '(:clifff-request :id 12 :arguments ("x" :maximum-results 32)))

@@ -318,6 +318,7 @@
   (tests--input-validation)
   (tests--provisional-handle)
   (tests--search-without-deadline)
+  (tests--grep-overflow)
   (tests--worker-shutdown)
   (tests--ownership-framing)
   (let ((library (uiop:getenv "CLIFFF_LIBRARY")))

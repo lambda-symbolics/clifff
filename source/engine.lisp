@@ -192,11 +192,9 @@
                   (fff--grep-match-context-after match index))))
               ""))))
 
-(defun engine--grep-match (match)
-  "Copy one foreign fff grep MATCH into a readable property list."
-  (list :path           (or (clifff--foreign-string
-                             (fff--grep-match-relative-path match))
-                            "<unknown>")
+(defun engine--grep-match (match path)
+  "Copy one retained foreign MATCH with its already decoded PATH."
+  (list :path           path
         :git-status     (or (clifff--foreign-string
                              (fff--grep-match-git-status match))
                             "")
@@ -227,13 +225,15 @@ holding that extra match keeps only the limit and is listed in
         (matches         nil)
         (truncated-paths nil))
     (dotimes (index (fff--grep-result-count result))
-      (let* ((match (engine--grep-match (fff--grep-result-match result index)))
-             (path  (getf match :path)))
-        (if (< (gethash path per-file 0) maximum-matches-per-file)
-            (progn
-              (incf (gethash path per-file 0))
-              (push match matches))
-            (pushnew path truncated-paths :test #'string=))))
+      (let* ((match (fff--grep-result-match result index))
+             (path  (or (clifff--foreign-string (fff--grep-match-relative-path match))
+                        "<unknown>"))
+             (count (incf (gethash path per-file 0))))
+        (cond
+          ((<= count maximum-matches-per-file)
+           (push (engine--grep-match match path) matches))
+          ((= count (1+ maximum-matches-per-file))
+           (push path truncated-paths)))))
     (setf matches (nreverse matches))
     (list :kind                     ':content
           :matches                  matches
