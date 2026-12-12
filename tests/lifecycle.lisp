@@ -177,6 +177,13 @@
 
 (defun tests--ownership-framing ()
   "Distinguish helper death before and after a validated ownership acknowledgement."
+  (let* ((form '(:clifff-request :id 12 :arguments ("x" :maximum-results 32)))
+         (wire (let ((*print-base* 16))
+                 (with-output-to-string (stream)
+                   (clifff::worker--write-form stream form)))))
+    (let ((*read-base* 8))
+      (test-assert (equal form (clifff::worker--read-form (make-string-input-stream wire)))
+                   "request ids and search limits use decimal across different I/O bindings")))
   (let* ((old    '("old-library" "old-root/" "old-cache/"))
          (new    '("new-library" "new-root/" "new-cache/"))
          (worker (clifff:make-worker :command '("unused"))))

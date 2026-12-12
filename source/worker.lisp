@@ -28,25 +28,26 @@ The parent restarts the helper and retries once after this condition."))
 
 (defun worker--write-form (stream form)
   "Write one portable protocol FORM to STREAM and flush it."
-  (let ((*print-circle*   t)
-        (*print-length*   nil)
-        (*print-level*    nil)
-        (*print-pretty*   nil)
-        (*print-readably* t))
-    (write form :stream stream)
+  (with-standard-io-syntax
+    (write form :stream stream :circle t)
     (terpri stream)
     (finish-output stream))
   nil)
 
+(defun worker--read-message (stream eof-value)
+  "Read one request or response with the protocol's reader settings."
+  (with-standard-io-syntax
+    (let ((*read-eval* nil))
+      (read stream nil eof-value))))
+
 (defun worker--read-form (stream)
   "Read one portable helper response, or signal a protocol error on EOF."
-  (let ((*read-eval* nil)
-        (end-marker  (gensym "CLIFFF-WORKER-END-")))
-    (let ((form (read stream nil end-marker)))
-      (when (eq form end-marker)
-        (error 'worker-protocol-error
-               :message "The clifff helper closed its response stream."))
-      form)))
+  (let* ((end-marker (gensym "CLIFFF-WORKER-END-"))
+         (form       (worker--read-message stream end-marker)))
+    (when (eq form end-marker)
+      (error 'worker-protocol-error
+             :message "The clifff helper closed its response stream."))
+    form))
 
 (defun worker--response-p (value request-id)
   "Return true when VALUE is a complete response for REQUEST-ID."
@@ -417,7 +418,7 @@ that a path filter names existing files before searching under it."
        (multiple-value-call #'structured--render
          (apply #'engine-search-structured-multi-content engine arguments)))
       (:file-count
-       (princ-to-string
+       (format nil "~D"
         (getf (engine-search-files engine (first arguments) :glob-p t :page-size 1)
               :total-matched)))
       (otherwise
@@ -435,15 +436,14 @@ that a path filter names existing files before searching under it."
 Native helpers run with masked floating-point traps as C and Rust expect."
   #+sbcl (sb-ext:disable-debugger)
   #+sbcl (sb-int:set-floating-point-modes :traps nil)
-  (let ((engine      nil)
-        (signature   nil)
-        (*read-eval* nil))
+  (let ((engine    nil)
+        (signature nil))
     (unwind-protect
          (progn
            (worker--write-form
             protocol-output
             (list :clifff-worker :version *worker-protocol-version*))
-           (loop for request = (read *standard-input* nil nil)
+           (loop for request = (worker--read-message *standard-input* nil)
                  while request
                  do (when (and (listp request)
                                (eq (first request) ':clifff-shutdown)
