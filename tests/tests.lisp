@@ -88,6 +88,30 @@
    (and (string= (clifff::structured--location-glob "dir,one/") "**/dir\\,one/**")
         (string= (clifff::structured--location-glob "a}b/file.lisp") "**/a\\}b/file.lisp"))
    "literal location alternatives escape brace-glob punctuation")
+  (dolist (paths (list nil (list "dir [one]/λ.lisp" (format nil "next-page:~%file.txt"))))
+    (let ((result (list :kind ':files :items (mapcar (lambda (path) (list :path path)) paths)
+                        :next-page (and paths 1))))
+      (tests--call-with-functions
+       (list (cons 'clifff:engine-search-files
+                   (lambda (engine query &key page-size)
+                     (declare (ignore engine))
+                     (test-assert (and (string= query "file") (= page-size 2))
+                                  "structured file dispatch forwards search arguments")
+                     result)))
+       (lambda ()
+         (let* ((content  (clifff::worker--dispatch
+                           nil '(:clifff-request :operation :structured-files
+                                 :arguments ("file" :page-size 2))))
+                (response (list :clifff-response :version clifff::*worker-protocol-version*
+                                :id 7 :status ':ok :content content))
+                (encoded  (with-output-to-string (stream)
+                            (clifff::worker--write-form stream response)))
+                (decoded  (with-input-from-string (stream encoded)
+                            (clifff::worker--read-form stream))))
+           (test-assert (clifff::worker--response-p decoded 7)
+                        "structured file responses survive the worker reader and validator")
+           (test-assert (equal (getf (rest decoded) :content) result)
+                        "paths and pagination survive worker transport without presentation parsing"))))))
   nil)
 
 (defun tests--library-location ()

@@ -57,7 +57,11 @@ The parent restarts the helper and retries once after this condition."))
           *worker-protocol-version*)
        (= (or (getf (rest value) :id) 0) request-id)
        (member (getf (rest value) :status) '(:ok :error))
-       (stringp (getf (rest value) :content))
+       (let ((content (getf (rest value) :content)))
+         (or (stringp content)
+             (and (eq (getf (rest value) :status) ':ok)
+                  (listp content)
+                  (eq (getf content :kind) ':files))))
        t))
 
 
@@ -315,7 +319,8 @@ caller can reuse the streams or send shutdown."
 (defun worker-request
     (worker &key library-path base-path cache-directory log-pathname
       operation arguments)
-  "Run one search, resetting fff databases before one transport retry."
+  "Run one search, resetting fff databases before one transport retry.
+Return rendered text, or the file-result plist for :STRUCTURED-FILES."
   (unless (and (pathnamep library-path) (probe-file library-path))
     (clifff--fail ':worker "LIBRARY-PATH must name the fff C library."
                   :pathname library-path))
@@ -423,6 +428,8 @@ that a path filter names existing files before searching under it."
       (:files
        (render-file-result
         (apply #'engine-search-files engine arguments)))
+      (:structured-files
+       (apply #'engine-search-files engine arguments))
       (:content
        (render-content-result
         (apply #'engine-search-content engine arguments)))

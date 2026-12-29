@@ -36,6 +36,10 @@ compact terminal or model output.
  (clifff:engine-search-files *engine* "provider" :page-size 20))
 #+END_SRC
 
+The worker operation =:structured-files= accepts the same arguments as
+=engine-search-files= and returns its property list without rendering. Read
+paths from =:items= and pagination from =:next-page=. Other worker operations
+return rendered strings.
 Structured content searches separate query text from path constraints:
 =engine-search-structured-content= accepts a query and =:constraints=;
 =engine-search-structured-multi-content= accepts literal patterns and the same
